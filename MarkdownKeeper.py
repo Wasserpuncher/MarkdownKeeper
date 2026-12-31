@@ -9,41 +9,61 @@ from datetime import datetime
 
 def create_new_note():
     title = title_entry.get()
-    content = content_text.get("1.0", tk.END)
+    content = content_text.get("1.0", "end-1c")
     
     # Überprüfen, ob ein Hauptordner ausgewählt wurde
     if not note_directory:
         status_label.config(text="Bitte wählen Sie zuerst einen Hauptordner aus.")
         return
     
-    # Überprüfen, ob der Hauptordner bereits existiert. Andernfalls erstellen Sie ihn.
-    if not os.path.exists(note_directory):
-        os.makedirs(note_directory)
-    
-    # Erstellen eines Unterordners mit dem aktuellen Datum
-    current_date = datetime.now().strftime("%Y-%m-%d")
-    date_folder = os.path.join(note_directory, current_date)
-    if not os.path.exists(date_folder):
-        os.makedirs(date_folder)
-    
-    # Erstellen Sie den Dateipfad für die neue Notiz
-    note_path = os.path.join(date_folder, f"{title}.md")
-    
-    # Erstellen Sie die Markdown-Datei und speichern Sie den Inhalt
-    with open(note_path, "w") as file:
-        file.write(content)
-    
+    if not title.strip() or os.path.basename(title) != title:
+        status_label.config(text="Bitte geben Sie einen Titel ohne Ordnerpfad ein.")
+        return
+
+    editing = opened_note and os.path.splitext(os.path.basename(opened_note))[0] == title
+    try:
+        if editing:
+            note_path = opened_note
+            if os.path.islink(note_path) or not os.path.isfile(note_path):
+                status_label.config(text="Die geöffnete Notiz ist nicht mehr verfügbar.")
+                return
+            if not messagebox.askyesno("Notiz speichern", f"Änderungen an '{title}' speichern?"):
+                return
+        else:
+            date_folder = os.path.join(note_directory, datetime.now().strftime("%Y-%m-%d"))
+            if os.path.islink(date_folder):
+                status_label.config(text="Der Tagesordner ist eine Verknüpfung. Die Notiz wurde nicht gespeichert.")
+                return
+            os.makedirs(date_folder, exist_ok=True)
+            note_path = os.path.join(date_folder, f"{title}.md")
+
+        with open(note_path, "w" if editing else "x") as file:
+            file.write(content)
+    except FileExistsError:
+        status_label.config(text="Diese Notiz existiert bereits. Bitte wählen Sie einen anderen Titel.")
+        return
+    except OSError as error:
+        status_label.config(text=f"Notiz konnte nicht gespeichert werden: {error}")
+        return
+
     clear_fields()
-    status_label.config(text="Notiz wurde erstellt und gespeichert.")
+    status_label.config(text="Notiz wurde gespeichert.")
     update_note_list()
 
 def clear_fields():
+    global opened_note
+    opened_note = None
     title_entry.delete(0, tk.END)
     content_text.delete("1.0", tk.END)
 
 def choose_directory():
-    global note_directory
-    note_directory = filedialog.askdirectory()
+    global note_directory, opened_note
+    directory = filedialog.askdirectory()
+    if not directory:
+        return
+    if directory != note_directory:
+        opened_note = None
+    note_directory = directory
     status_label.config(text=f"Hauptordner ausgewählt: {note_directory}")
     update_note_list()
 
@@ -52,22 +72,37 @@ def update_note_list():
     if note_directory:
         for root, dirs, files in os.walk(note_directory):
             for file in files:
-                note_listbox.insert(tk.END, os.path.relpath(os.path.join(root, file), note_directory))
+                path = os.path.join(root, file)
+                if file.lower().endswith(".md") and not os.path.islink(path) and os.path.isfile(path):
+                    note_listbox.insert(tk.END, os.path.relpath(path, note_directory))
 
 def open_note():
-    selected_note = note_listbox.get(note_listbox.curselection())
-    with open(os.path.join(note_directory, selected_note), "r") as file:
+    global opened_note
+    selection = note_listbox.curselection()
+    if not selection:
+        return
+    path = os.path.join(note_directory, note_listbox.get(selection[0]))
+    if os.path.islink(path) or not os.path.isfile(path):
+        status_label.config(text="Diese Notiz ist nicht mehr verfügbar.")
+        return
+    with open(path, "r") as file:
         content = file.read()
     clear_fields()
-    title_entry.insert(0, os.path.splitext(selected_note)[0])
+    opened_note = path
+    title_entry.insert(0, os.path.splitext(os.path.basename(path))[0])
     content_text.insert(tk.END, content)
 
 def delete_note():
-    selected_note = note_listbox.get(note_listbox.curselection())
+    selection = note_listbox.curselection()
+    if not selection:
+        return
+    selected_note = note_listbox.get(selection[0])
     result = messagebox.askyesno("Notiz löschen", f"Möchten Sie die Notiz '{selected_note}' wirklich löschen?")
     if result:
-        os.remove(os.path.join(note_directory, selected_note))
-        clear_fields()
+        path = os.path.join(note_directory, selected_note)
+        os.remove(path)
+        if path == opened_note:
+            clear_fields()
         status_label.config(text=f"Notiz '{selected_note}' wurde gelöscht.")
         update_note_list()
 
@@ -125,6 +160,7 @@ status_label.pack(pady=10)
 # Variable für den ausgewählten Hauptordner
 
 note_directory = ""
+opened_note = None
 main_folder_name = ""
 
 # Notizliste anzeigen
